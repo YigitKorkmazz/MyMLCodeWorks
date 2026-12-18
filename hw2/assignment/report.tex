@@ -1,0 +1,366 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,booktabs,array,float}
+\usepackage[hidelinks]{hyperref}
+\urlstyle{same}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3.5pt}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.05}
+\setlength{\emergencystretch}{2em}
+\newsavebox{\resulttable}
+\hypersetup{pdftitle={CS464 Homework 2},pdfauthor={Yusuf Yigit Korkmaz}}
+\begin{document}
+\begin{center}
+{\Large\bfseries CS464 Introduction to Machine Learning}\par
+{\large Fall 2026 -- Homework 2}\par
+{\large PCA and Multinomial Logistic Regression}\par
+\vspace{4pt}
+Yusuf Yigit Korkmaz\par
+Student ID: 22201749 \quad Section: 1
+\end{center}
+
+We use PCA to reduce the number of image features. Then we compare
+softmax models with and without PCA. We write the methods with NumPy.
+All results come from the supplied data.
+
+\section*{Q1.1 - PCA implementation and checks}
+
+We use the supplied NPZ files: 50,000 training, 10,000 validation, and 10,000 test images. We keep the given splits and order. Each image is flattened to 784 features and divided by 255. We subtract the training mean from all sets. Only training images are used to fit PCA; labels are not used. We do not whiten or rescale PCA coordinates.
+
+For $n=50000$, we calculate the covariance, projection, and reconstruction as
+
+\[
+X_c=X-\mu,\qquad S=\frac{X_c^\top X_c}{n-1},\qquad Z_k=(X-\mu)V_k,\qquad \hat X=Z_kV_k^\top+\mu.
+\]
+
+The mean has shape \texttt{(784,)}. Both $S$ and the full basis $V$ have shape \texttt{(784, 784)}. For $m$ images, $Z_k$ has shape \texttt{(m, k)}. We use \texttt{np.linalg.eigh} and sort eigenvalues from largest to smallest, with their matching eigenvector columns.
+
+We allow a small negative eigenvalue only within this rounding tolerance:
+
+\[
+\tau=10^{-12}\max(1,\max_i|\lambda_i|).
+\]
+
+Values in $[-\tau,0)$ are set to zero. A value below $-\tau$ stops the code so that its cause can be checked.
+
+The smallest eigenvalue is $1.17\times10^{-7}$. The tolerance is $1.98\times10^{-11}$. All eigenvalues are positive, so no correction is needed.
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lr}
+\toprule
+\shortstack[l]{Numerical\\check} & \shortstack[l]{Measured\\error} \\
+\midrule
+Largest absolute training mean after centering & $8.69\times10^{-14}$ \\
+Covariance symmetry: $\max\lvert S-S^\top\rvert$ & 0 \\
+Basis orthogonality: $\max\lvert V^\top V-I\rvert$ & $4.22\times10^{-15}$ \\
+All-784-component reconstruction MSE & $7.33\times10^{-31}$ \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+The reconstruction check uses the first 100 training images and all 784 components. MSE compares unclipped results with the original scaled images. The small errors support the implementation.
+
+\clearpage
+\section*{Q1.2 - Explained variance and principal directions}
+
+Each component has explained variance ratio $r_i=\lambda_i/\sum_j\lambda_j$. The first $k$ components keep $c_k=\sum_{i=1}^k r_i$. We choose the smallest $k$ reaching each target with \texttt{np.searchsorted}. We add 1 to its index because indexing starts at zero.
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lrr}
+\toprule
+\shortstack[l]{Target\\variance} & \shortstack[l]{Smallest\\component\\count} & \shortstack[l]{Actual\\cumulative\\variance} \\
+\midrule
+70\% & 9 & 70.6891\% \\
+90\% & 84 & 90.0717\% \\
+95\% & 187 & 95.0092\% \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.22\textheight,keepaspectratio]{report_figures/variance_comparison.png}
+\caption{Left: explained variance of the first 30 components. Right: cumulative variance for all 784 components. Markers show the three selected dimensions.}
+\end{figure}
+
+The first two components explain about 29.03\% and 17.79\%. Later components add less variance, so the cumulative curve becomes flatter.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.27\textheight,keepaspectratio]{report_figures/principal_directions.png}
+\caption{The first 10 principal directions as 28 by 28 images, using the same signed color scale. Red is positive, blue is negative, and white is near zero.}
+\end{figure}
+
+Early directions show broad central areas and outer edges. Later directions show smaller differences between side, body, and lower areas. These patterns suggest changes in shape and brightness. The sign is arbitrary: using $-v$ and reversing its coordinate leaves the reconstruction unchanged.
+
+\clearpage
+\section*{Q1.3 - Image reconstruction}
+
+We select the first test image of each class in the supplied order. The reconstruction dimensions here are 10, 50, 100, and 200, not the variance-threshold dimensions used in Q2.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.55\textheight,keepaspectratio]{report_figures/reconstruction.png}
+\caption{Original images and PCA reconstructions, with one row per class. Values are clipped to [0, 1] only for display. All panels use the same grayscale range.}
+\end{figure}
+
+MSE is averaged over all 10,000 validation images and all 784 pixels. The reference is the original scaled data. Reconstructed values are not clipped for this calculation.
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lr}
+\toprule
+\shortstack[l]{Components} & \shortstack[l]{Validation\\MSE} \\
+\midrule
+10 & 0.02441087 \\
+50 & 0.01201085 \\
+100 & 0.00769876 \\
+200 & 0.00410679 \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+From 10 to 200 components, MSE falls by about 83.2\%. At 10, general shapes remain but the pullover pattern is lost. At 50, the pattern starts to return. At 200, it and the sandal straps are clearer, although fine detail is still missing. The lower error agrees with the visible improvement. This reconstruction result alone does not measure classification accuracy.
+
+\clearpage
+\section*{Q2.1 - Softmax objective and gradients}
+
+For $B$ images and $d$ features, $X$, $W$, and $b$ have shapes \texttt{(B, d)}, \texttt{(d, 10)}, and \texttt{(10,)}. The logits are $A=XW+b$. Softmax gives $p_{i,c}=\exp(a_{i,c})/\sum_j\exp(a_{i,j})$. Let $t_{i,c}$ be 1 for the true class $y_i$ and 0 otherwise.
+
+For one image,
+
+\[
+L_i=-\log p_{i,y_i}=-a_{i,y_i}+\log\left(\sum_j\exp(a_{i,j})\right).
+\]
+
+The first term has derivative $-t_{i,c}$. The second gives
+
+\[
+\frac{\partial}{\partial a_{i,c}}\log\left(\sum_j\exp(a_{i,j})\right)=\frac{\exp(a_{i,c})}{\sum_j\exp(a_{i,j})}=p_{i,c}.
+\]
+
+Thus $\partial L_i/\partial a_{i,c}=p_{i,c}-t_{i,c}$. Since $\partial a_{i,c}/\partial W_{r,c}=x_{i,r}$ and $\partial a_{i,c}/\partial b_c=1$, the chain rule gives
+
+\[
+\frac{\partial L_i}{\partial W_{r,c}}=x_{i,r}(p_{i,c}-t_{i,c}),\qquad \frac{\partial L_i}{\partial b_c}=p_{i,c}-t_{i,c}.
+\]
+
+We minimize the scalar objective
+
+\[
+J=-\frac{1}{B}\sum_i\log p_{i,y_i}+\frac{\lambda}{2}\|W\|_F^2.
+\]
+
+The penalty derivative is $\lambda W$. Biases are not penalized. Averaging the image gradients gives
+
+\[
+\nabla_W J=\frac{X^\top(P-T)}{B}+\lambda W,\qquad \nabla_b J=\frac{1}{B}\sum_i(P_i-T_i).
+\]
+
+These gradients have shapes \texttt{(d, 10)} and \texttt{(10,)}. They describe changes in the loss; they are not loss values. We divide by the actual $B$, including the final batch of 80 images.
+
+Gradient descent updates the parameters as
+
+\[
+W\leftarrow(1-\eta\lambda)W-\frac{\eta}{B}X^\top(P-T),\qquad b\leftarrow b-\frac{\eta}{B}\sum_i(P_i-T_i).
+\]
+
+The extra penalty term pulls weights toward zero. Without the penalty, minimizing mean cross-entropy is the same as maximizing mean log-likelihood. Using a sum instead of a mean changes the gradient scale. With regularization, the matching maximization objective is mean log-likelihood minus the weight penalty.
+
+\section*{Q2.2 - Implementation and numerical checks}
+
+We subtract each row's largest logit before taking exponentials. This keeps softmax probabilities unchanged and avoids overflow. For $s_{i,c}=a_{i,c}-\max_j a_{i,j}$, cross-entropy is calculated directly from logits:
+
+\[
+L_i=\log\left(\sum_c\exp(s_{i,c})\right)-s_{i,y_i}.
+\]
+
+This avoids taking the log of a probability that may round to zero. The implementation includes the forward pass, loss, separate weight and bias gradients, and mini-batch parameter updates.
+
+For gradient checking, we use 6 synthetic examples, 4 features, and 3 classes, with seed 42. Initial weights and biases are nonzero, and $\lambda=0.1$. Every parameter is checked by central differences and then restored:
+
+\[
+g_{\rm num}=\frac{J(\theta+\epsilon)-J(\theta-\epsilon)}{2\epsilon},\qquad\epsilon=10^{-5}.
+\]
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lrr}
+\toprule
+\shortstack[l]{Parameter} & \shortstack[l]{Max.\\absolute\\error} & \shortstack[l]{Relative\\error} \\
+\midrule
+Weights & $1.43\times10^{-11}$ & $3.04\times10^{-11}$ \\
+Biases & $8.20\times10^{-12}$ & $6.31\times10^{-11}$ \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lr}
+\toprule
+\shortstack[l]{Stability\\check} & \shortstack[l]{Measured\\result} \\
+\midrule
+Largest probability row-sum error & $1.11\times10^{-16}$ \\
+Large-logit probabilities are finite & Yes \\
+Cross-entropy for ten zero logits & 2.302585 \\
+Cross-entropy for logits [1000, -1000], true class 1 & 2000.0 \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+The small gradient errors support the formulas and code. Large-logit tests give finite values even when a true-class probability rounds to zero.
+
+\section*{Q2.3 - Training experiments}
+
+We train all four combinations of learning rate 0.05 or 0.2 and regularization 0 or 0.0001 for each representation. All 16 runs start from zero weights and biases and use 20 epochs, batch size 256, and seed 42. Each run resets the generator, so all runs use the same epoch shuffles. The last batch of 80 images is included. PCA stays fixed. We use no early stopping, schedules, augmentation, or extra tuning.
+
+The table shows epoch 20 results. Cross-entropy excludes the weight penalty and is measured over each full set after the epoch. Validation data is not used for training.
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lrrrrrr}
+\toprule
+\shortstack[l]{Representation} & \shortstack[l]{Features} & \shortstack[l]{Learning\\rate} & \shortstack[l]{Regularization} & \shortstack[l]{Train\\CE} & \shortstack[l]{Validation\\CE} & \shortstack[l]{Validation\\accuracy} \\
+\midrule
+Raw & 784 & 0.05 & 0.0 & 0.440860 & 0.475276 & 83.67\% \\
+Raw & 784 & 0.05 & 0.0001 & 0.441535 & 0.475806 & 83.65\% \\
+Raw & 784 & 0.2 & 0.0 & 0.400078 & 0.450248 & 84.61\% \\
+Raw & 784 & 0.2 & 0.0001 & 0.401680 & 0.450934 & 84.57\% \\
+PCA 70\% & 9 & 0.05 & 0.0 & 0.671407 & 0.690570 & 75.02\% \\
+PCA 70\% & 9 & 0.05 & 0.0001 & 0.671694 & 0.690815 & 74.99\% \\
+PCA 70\% & 9 & 0.2 & 0.0 & 0.661858 & 0.681467 & 75.46\% \\
+PCA 70\% & 9 & 0.2 & 0.0001 & 0.662236 & 0.681846 & 75.37\% \\
+PCA 90\% & 84 & 0.05 & 0.0 & 0.465988 & 0.496233 & 82.75\% \\
+PCA 90\% & 84 & 0.05 & 0.0001 & 0.466540 & 0.496683 & 82.71\% \\
+PCA 90\% & 84 & 0.2 & 0.0 & 0.441582 & 0.478473 & 83.38\% \\
+PCA 90\% & 84 & 0.2 & 0.0001 & 0.442512 & 0.479001 & 83.35\% \\
+PCA 95\% & 187 & 0.05 & 0.0 & 0.447798 & 0.479838 & 83.57\% \\
+PCA 95\% & 187 & 0.05 & 0.0001 & 0.448427 & 0.480343 & 83.54\% \\
+PCA 95\% & 187 & 0.2 & 0.0 & 0.416584 & 0.458975 & 84.19\% \\
+PCA 95\% & 187 & 0.2 & 0.0001 & 0.417774 & 0.459523 & 84.13\% \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+\subsection*{Selected models and learning curves}
+
+For each representation, we select the highest epoch 20 validation accuracy. Ties use lower validation cross-entropy, then lower learning rate, then lower regularization. We do not choose an earlier epoch or retrain on validation data. No classification test scores are calculated.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.24\textheight,keepaspectratio]{report_figures/learning_comparison.png}
+\caption{Training cross-entropy, validation cross-entropy, and validation accuracy for the selected runs. Each color and line style shows one representation. All selected runs use learning rate 0.2 and regularization 0.}
+\end{figure}
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lrrrrr}
+\toprule
+\shortstack[l]{Representation} & \shortstack[l]{Features} & \shortstack[l]{Train\\CE} & \shortstack[l]{Validation\\CE} & \shortstack[l]{CE\\gap} & \shortstack[l]{Validation\\accuracy} \\
+\midrule
+Raw & 784 & 0.400078 & 0.450248 & 0.050170 & 84.61\% \\
+PCA 70\% & 9 & 0.661858 & 0.681467 & 0.019609 & 75.46\% \\
+PCA 90\% & 84 & 0.441582 & 0.478473 & 0.036891 & 83.38\% \\
+PCA 95\% & 187 & 0.416584 & 0.458975 & 0.042391 & 84.19\% \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+\subsection*{Late-epoch behavior}
+
+\begin{center}
+\normalsize
+\sbox{\resulttable}{%
+\begin{tabular}{lrrr}
+\toprule
+\shortstack[l]{Representation} & \shortstack[l]{Val.\\CE\\range} & \shortstack[l]{Accuracy\\range\\(pp)} & \shortstack[l]{Net\\change\\(pp)} \\
+\midrule
+Raw & 0.004494 & 0.36 & -0.01 \\
+PCA 70\% & 0.002709 & 1.28 & +1.11 \\
+PCA 90\% & 0.004087 & 0.16 & +0.05 \\
+PCA 95\% & 0.004296 & 0.42 & +0.08 \\
+\bottomrule
+\end{tabular}%
+}
+\ifdim\wd\resulttable>\linewidth
+\resizebox{\dimexpr\linewidth-1pt\relax}{!}{\usebox{\resulttable}}
+\else
+\usebox{\resulttable}
+\fi
+\end{center}
+
+Ranges are the largest minus the smallest value in epochs 16-20. Accuracy change is epoch 20 minus epoch 16. Accuracy values are in percentage points (pp).
+
+\subsection*{Results and discussion}
+
+All models learn quickly in the first epochs and then improve more slowly. Raw pixels give the highest final accuracy, 84.61\%, but also the largest CE gap, about 0.0502. Training loss improves more than validation loss later on. This gap shows different performance on the two sets, but it does not cancel the raw model's higher validation accuracy.
+
+PCA 70\% keeps about 70.69\% of training variance in nine features, yet accuracy falls by 9.15 percentage points to 75.46\%. Both losses stay high. Its small gap, about 0.0196, therefore does not mean better generalization. The strong compression seems to remove useful class information.
+
+PCA 90\% reaches 83.38\% accuracy with 84 features and a gap of about 0.0369. PCA 95\% keeps 187 features, a 76.1\% reduction from 784. It reaches 84.19\% accuracy, only 0.42 percentage points below raw pixels. This means 42 fewer correct predictions among 10,000 validation images. Its CE gap is about 0.0424.
+
+The late-epoch table shows remaining fluctuations. In epochs 16-20, accuracy ranges are 0.36 percentage points for raw pixels, 0.42 for PCA 95\%, and 1.28 for PCA 70\%. These curves do not prove full convergence. We keep epoch 20 even when an earlier epoch scores higher.
+
+Regularization did not improve final accuracy in the prescribed runs. At learning rate 0.2, the accuracy differences are only 0.03-0.09 percentage points. The effect depends on the tested penalty and 20-epoch budget. This does not show that regularization is always unhelpful.
+
+\subsection*{Conclusion}
+
+PCA gives a smaller image representation, but some detail and class information are lost. From 10 to 200 components, validation reconstruction MSE falls by about 83.2\%, and patterns and edges become clearer. For classification, 187 features keep accuracy close to raw pixels while removing 76.1\% of the features. The accuracy cost is 0.42 percentage points. Nine features lose much more accuracy, even though they keep most of the pixel variance. PCA finds high-variance directions without labels, so variance alone cannot decide the best representation. Raw pixels perform best here. These conclusions apply to the given split, seed, linear model, and 20-epoch protocol.
+
+OpenAI Codex was used for step-by-step explanations, code examples, debugging, checks, and help preparing the English notebook
+
+\end{document}
